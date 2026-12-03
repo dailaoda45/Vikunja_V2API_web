@@ -106,6 +106,7 @@ interface AppStore {
   theme: 'dark' | 'light'
   sort: { key: string; dir: 1 | -1 } | null
   filters: FilterState
+  showDone: boolean
   todayIds: number[]
   statusMap: Record<string, number>
   settingsOpen: boolean
@@ -126,6 +127,7 @@ interface AppStore {
   toggleFilter: (column: string, value: string) => void
   clearFilter: (column: string) => void
   clearFilters: () => void
+  toggleShowDone: () => void
   showToast: (text: string, undo?: () => void | Promise<void>) => void
   hideToast: () => void
   quickAdd: (text: string) => Promise<void>
@@ -155,6 +157,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   theme: read<'dark' | 'light'>('theme', 'dark'),
   sort: null,
   filters: {},
+  showDone: read<boolean>('showDone', false),
   todayIds: read<number[]>('today', []),
   statusMap: read<Record<string, number>>('status', {}),
   settingsOpen: false,
@@ -265,6 +268,17 @@ export const useAppStore = create<AppStore>((set, get) => ({
     set({ filters })
   },
   clearFilters: () => set({ filters: {} }),
+  toggleShowDone() {
+    const showDone = !get().showDone
+    const filters = { ...get().filters }
+    // 隐藏已完成时顺手清掉「已完成」筛选条件，避免留下看不到结果的空条件。
+    if (!showDone && filters.state?.length) {
+      filters.state = filters.state.filter((value) => value !== '已完成')
+      if (!filters.state.length) delete filters.state
+    }
+    write('showDone', showDone)
+    set({ showDone, filters })
+  },
 
   showToast(text, undo) {
     set({ toast: { id: Date.now(), text, undo } })
@@ -539,6 +553,8 @@ export function visibleTasks(ignoreSmart = false): Task[] {
       [t.title, t.desc, ...t.labelNames].some((value) => value.toLowerCase().includes(q)),
     )
   }
+  // 默认隐藏已完成任务；「已完成」导航和显式开启后例外。
+  if (!state.showDone && nav !== '已完成') list = list.filter((t) => !t.done)
   return list
 }
 

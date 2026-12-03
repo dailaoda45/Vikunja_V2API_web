@@ -168,6 +168,13 @@ body{
 .filterbar{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 .fb-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .fb-label{font:800 var(--fs-xs)/1 var(--font-ui);letter-spacing:.12em;color:var(--dim)}
+.fb-done{
+  border:1px solid var(--border);background:var(--surface-2);color:var(--dim);
+  border-radius:9px;padding:6px 9px;font:700 var(--fs-sm)/1 var(--font-ui);transition:.16s
+}
+.fb-done:hover:not(:disabled){border-color:var(--mint);color:var(--mint)}
+.fb-done.on{border-color:var(--mint);color:var(--mint);background:rgba(52,211,153,.1)}
+.fb-done:disabled{opacity:.4;cursor:not-allowed}
 .fb-groups{display:flex;gap:6px;flex-wrap:wrap}
 .fb-chip{
   display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);

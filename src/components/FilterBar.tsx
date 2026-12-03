@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { useAppStore, filteredTasks, visibleTasks } from '../store/useAppStore'
-import { FILTER_LABELS, STATE_ORDER, columnValue } from '../utils/task'
-import type { Task } from '../types'
+import { FILTER_LABELS, filterOptions } from '../utils/task'
 import FilterPop from './FilterPop'
 
 const GROUPS = [
@@ -11,19 +10,6 @@ const GROUPS = [
   { key: 'project', label: '项目' },
 ] as const
 
-function optionsFor(key: string, tasks: Task[], projects: { id: number }[]): string[] {
-  if (key === 'project') return projects.map((p) => String(p.id))
-  const set = new Set<string>()
-  tasks.forEach((t) => {
-    const v = columnValue(t, key)
-    if (v) set.add(v)
-  })
-  if (key === 'state') return STATE_ORDER.filter((s) => set.has(s))
-  if (key === 'prio') return ['未设置', '低', '中', '高'].filter((s) => set.has(s))
-  if (key === 'progress') return ['未设置', '1-24%', '25-74%', '75-100%'].filter((s) => set.has(s))
-  return [...set].sort((a, b) => a.localeCompare(b, 'zh'))
-}
-
 export default function FilterBar() {
   const tasks = useAppStore((s) => s.tasks)
   const projects = useAppStore((s) => s.projects)
@@ -31,6 +17,8 @@ export default function FilterBar() {
   const search = useAppStore((s) => s.search)
   const view = useAppStore((s) => s.view)
   const filters = useAppStore((s) => s.filters)
+  const showDone = useAppStore((s) => s.showDone)
+  const toggleShowDone = useAppStore((s) => s.toggleShowDone)
   const toggleFilter = useAppStore((s) => s.toggleFilter)
   const clearFilter = useAppStore((s) => s.clearFilter)
   const clearFilters = useAppStore((s) => s.clearFilters)
@@ -55,6 +43,14 @@ export default function FilterBar() {
     <div className="filterbar">
       <div className="fb-main">
         <span className="fb-label">筛选</span>
+        <button
+          className={`fb-done${showDone ? ' on' : ''}`}
+          onClick={toggleShowDone}
+          disabled={nav === '已完成'}
+          title={nav === '已完成' ? '当前已在已完成列表' : showDone ? '隐藏已完成任务' : '显示已完成任务'}
+        >
+          {showDone ? '隐藏已完成' : '显示已完成'}
+        </button>
         <div className="fb-groups">
           {GROUPS.map(({ key, label }) => {
             const count = filters[key]?.length || 0
@@ -94,7 +90,7 @@ export default function FilterBar() {
       {open && (
         <FilterPop
           column={open.key}
-          options={optionsFor(open.key, base, projects)}
+          options={filterOptions(base, open.key, projects)}
           selected={filters[open.key] || []}
           labels={labels}
           anchor={open.anchor}

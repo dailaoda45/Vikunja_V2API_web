@@ -147,7 +147,7 @@ export function columnValue(task: Task, key: string): string | null {
       return task.prio ? PRIORITY_NAMES[task.prio] : '未设置'
     case 'progress':
       if (task.progress == null) return '未设置'
-      return task.progress >= 75 ? '75-100%' : task.progress >= 25 ? '25-74%' : '1-24%'
+      return `${task.progress}%`
     case 'start':
     case 'end':
       return task[key] ? '有值' : '未设置'
@@ -156,6 +156,38 @@ export function columnValue(task: Task, key: string): string | null {
     default:
       return null
   }
+}
+
+/** 只从当前任务里实际出现的值生成筛选项；顺序表仅用于排序，不用于补充不存在的选项。 */
+export function filterOptions(tasks: Task[], column: string, projects?: { id: number; title: string }[]): string[] {
+  const values = new Set<string>()
+  tasks.forEach((task) => {
+    const value = columnValue(task, column)
+    if (value != null) values.add(value)
+  })
+  if (column === 'project' && projects) {
+    const ids = new Set(projects.map((p) => String(p.id)))
+    const titles = new Map(projects.map((p) => [String(p.id), p.title]))
+    return [...values]
+      .filter((value) => value === '无项目' || ids.has(value))
+      .sort((a, b) => (titles.get(a) || a).localeCompare(titles.get(b) || b, 'zh'))
+  }
+  const preferred: string[] = column === 'state' ? [...STATE_ORDER] : column === 'prio' ? [...PRIORITY_NAMES] : []
+  return [...values].sort((a, b) => {
+    if (preferred.length) {
+      const ia = preferred.indexOf(a)
+      const ib = preferred.indexOf(b)
+      if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+    }
+    if (column === 'progress') {
+      if (a === '未设置') return -1
+      if (b === '未设置') return 1
+      const na = Number.parseInt(a, 10)
+      const nb = Number.parseInt(b, 10)
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb
+    }
+    return a.localeCompare(b, 'zh')
+  })
 }
 
 export function parseTagNames(text: string): string[] {

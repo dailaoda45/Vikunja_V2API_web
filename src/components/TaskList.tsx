@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAppStore, visibleTasks } from '../store/useAppStore'
 import type { Task } from '../types'
-import { FILTER_LABELS, STATE_ORDER, columnValue, timeState } from '../utils/task'
+import { FILTER_LABELS, STATE_ORDER, columnValue, filterOptions, timeState } from '../utils/task'
 import { dayKey, fmtShort, todayKey } from '../utils/date'
 import { PriorityIcon, ProgressBar, StateBadge } from './Bits'
 import Icon from './Icon'
@@ -36,18 +36,6 @@ export default function TaskList() {
   const search = useAppStore((s) => s.search)
   const all = visibleTasks()
   const smart = SMART.includes(nav)
-
-  const optionsFor = (column: string) => {
-    const set = new Set<string>()
-    all.forEach((t) => {
-      const v = columnValue(t, column)
-      if (v != null) set.add(v)
-    })
-    if (column === 'state') return STATE_ORDER.filter((s) => set.has(s))
-    if (column === 'prio') return ['未设置', '低', '中', '高'].filter((s) => set.has(s))
-    if (column === 'progress') return ['未设置', '1-24%', '25-74%', '75-100%'].filter((s) => set.has(s))
-    return [...set].sort((a, b) => a.localeCompare(b, 'zh'))
-  }
 
   let list = all.filter((t) => Object.entries(filters).every(([column, values]) => {
     if (!values.length) return true
@@ -121,6 +109,10 @@ export default function TaskList() {
   }
 
   const projectOf = (id: number | null) => projects.find((p) => p.id === id)
+  const projectLabels: Record<string, string> = {
+    无项目: '无项目',
+    ...Object.fromEntries(projects.map((p) => [String(p.id), p.title])),
+  }
   const activeFilters = Object.values(filters).filter((v) => v.length).length
   const today = todayKey()
 
@@ -223,9 +215,10 @@ export default function TaskList() {
       {filter && (
         <FilterPop
           column={filter.column}
-          options={optionsFor(filter.column)}
+          options={filterOptions(all, filter.column, projects)}
           selected={filters[filter.column] || []}
           anchor={filter.anchor}
+          labels={filter.column === 'project' ? projectLabels : undefined}
           onToggle={(value) => toggleFilter(filter.column, value)}
           onClear={() => clearFilter(filter.column)}
           onClose={() => setFilter(null)}
