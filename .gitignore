@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+
+# 本地测试、浏览器自动化产生的临时目录（均为一次性产物）
+_chk_*/
+_edge_*/
+_fb_*/
+_fin_*/
+_lay_*/
+_pop_*/
+_shot_*/
+
+# API 令牌等敏感文件，禁止提交
+token.txt
+*.token
+.env
+.env.local
+
+# 系统与编辑器杂物
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.log
