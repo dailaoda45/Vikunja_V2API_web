@@ -1,4 +1,4 @@
-import type { ApiVersion, Config, Project, RawLabel, RawTask } from '../types'
+import type { ApiVersion, Config, Project, ProjectView, RawBucket, RawLabel, RawTask } from '../types'
 import { fromRaw } from '../utils/task'
 
 // Vikunja 的 v2 使用标准 REST 动词；v1 作为兼容兜底（旧实例还没有 /api/v2）。
@@ -187,6 +187,35 @@ export const api = {
   createLabel(config: Config, version: 'v2' | 'v1', title: string) {
     const method = version === 'v2' ? 'POST' : 'PUT'
     return request<RawLabel>(config, version, '/labels', { method, body: { title, hex_color: '' } })
+  },
+
+  // —— 看板（bucket）同步 ——
+  // 看板列属于项目视图：先取视图找出 kanban 视图，再按视图取「列 + 列内任务」。
+  async listViews(config: Config, version: 'v2' | 'v1', projectId: number) {
+    const data = await request<unknown>(config, version, `/projects/${projectId}/views`)
+    return itemsOf<ProjectView>(data)
+  },
+
+  async listViewBuckets(config: Config, version: 'v2' | 'v1', projectId: number, viewId: number) {
+    const data = await request<unknown>(config, version, `/projects/${projectId}/views/${viewId}/tasks`, {
+      query: { sort_by: 'position', order_by: 'asc', per_page: 250 },
+    })
+    // kanban 视图返回的是「列 + 列内任务」的数组，每列带 id / title / tasks。
+    return itemsOf<RawBucket>(data)
+  },
+
+  moveToBucket(
+    config: Config,
+    version: 'v2' | 'v1',
+    projectId: number,
+    viewId: number,
+    bucketId: number,
+    taskId: number,
+  ) {
+    return request(config, version, `/projects/${projectId}/views/${viewId}/buckets/${bucketId}/tasks`, {
+      method: 'POST',
+      body: { task_id: taskId },
+    })
   },
 }
 

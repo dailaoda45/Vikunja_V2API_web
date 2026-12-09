@@ -12,6 +12,7 @@ export function PriorityIcon({ value, editable, title }: { value: number | null;
 
 const STATE_CLASS: Record<TimeState, string> = {
   逾期: 'over',
+  持续: 'span',
   今天: 'today',
   未来: 'future',
   无日期: 'none',
@@ -25,7 +26,7 @@ export function StateBadge({ state }: { state: TimeState }) {
 export function ProgressBar({ value, editable, title }: { value: number | null; editable?: boolean; title?: string }) {
   return (
     <span className={`progress${editable ? ' edit' : ''}`} title={title}>
-      <span className="track"><i className={value != null && value >= 75 ? 'hi' : ''} style={{ width: `${value || 0}%` }} /></span>
+      <span className={value == null ? 'track empty' : 'track'}><i className={value != null && value >= 75 ? 'hi' : ''} style={{ width: `${value || 0}%` }} /></span>
       <b className={value == null ? 'none' : ''}>{value == null ? '—' : `${value}%`}</b>
     </span>
   )

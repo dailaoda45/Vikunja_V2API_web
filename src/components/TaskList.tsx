@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useAppStore, visibleTasks } from '../store/useAppStore'
 import type { Task } from '../types'
-import { FILTER_LABELS, STATE_ORDER, columnValue, filterOptions, timeState } from '../utils/task'
+import { FILTER_LABELS, STATE_ORDER, WAIT_LABELS, columnValue, filterOptions, isOverdue, timeState } from '../utils/task'
 import { dayKey, fmtShort, todayKey } from '../utils/date'
 import { PriorityIcon, ProgressBar, StateBadge } from './Bits'
 import Icon from './Icon'
 import DatePicker from './DatePicker'
 import FilterPop from './FilterPop'
 
-const SMART = ['今天', '明天', '未来 7 天', '全部任务', '已完成']
+const SMART = ['今天', '明天', '未来 7 天', '全部任务', '已完成', '待办', '进行中', '等待']
 const FIELD_API = { start: 'start_date', end: 'end_date', due: 'due_date' } as const
 
 export default function TaskList() {
@@ -125,14 +125,14 @@ export default function TaskList() {
   return (
     <section className={`task-list${smart ? '' : ' project-mode'}`}>
       <div className="list-info">
-        共 <b>{list.length}</b> 项{tasks.length !== all.length && ` · 全部 ${tasks.length} 项`} · 第 <b>{currentPage}</b> / {totalPages} 页
+        共 <b>{list.length}</b> 项{tasks.length !== all.length && ` · 全部 ${tasks.length} 项`}
         {!!activeFilters && <> · 已启用 <b>{activeFilters}</b> 个筛选 <button onClick={clearFilters}>清除筛选</button></>}
       </div>
 
       <div className="t-head">
         <span />
-        {headCell('state', '状态')}
-        {headCell('prio', '级别')}
+        {headCell('state', '时间')}
+        {headCell('prio', '优先')}
         {headCell('title', '任务')}
         {headCell('progress', '进度')}
         {headCell('start', '开始')}
@@ -141,9 +141,28 @@ export default function TaskList() {
         <span />
       </div>
 
+      {!pageItems.length && (
+        <div className="empty-state">
+          <span className="es-ico"><Icon name="spark" /></span>
+          <b>{activeFilters ? '没有满足筛选的任务' : '这个清单还是空的'}</b>
+          <span>
+            {activeFilters
+              ? '放宽或清除筛选后再看看。'
+              : nav === '今天'
+                ? '「今天」只收日期覆盖今天、且处于待办或进行中的任务。去「待办」里挑几件排进来。'
+                : '新建任务，或从其他清单击进来。'}
+          </span>
+        </div>
+      )}
+
       {pageItems.map((t) => {
-        const deadline = t.end || t.due
-        const over = !t.done && deadline && dayKey(deadline) < today
+        // 「截止」列优先显示真正的截止时间（逾期依据），没有截止才退回结束时间。
+        const shown = t.due || t.end
+        const field = t.due ? 'due' : 'end'
+        const over = isOverdue(t)
+        const shownTip = [t.end && `结束 ${fmtShort(t.end)}`, t.due && `截止 ${fmtShort(t.due)}`]
+          .filter(Boolean)
+          .join(' · ')
         return (
           <div
             key={t.id}
@@ -166,7 +185,15 @@ export default function TaskList() {
             <span className="t-title">
               {todayIds.includes(t.id) && <em className="today-chip">今</em>}
               {t.title}
-              {t.labelNames.length > 0 && <small>{t.labelNames.map((n) => `#${n}`).join(' ')}</small>}
+              {t.labelNames.length > 0 && (
+                <small>
+                  {t.labelNames.map((n) => (
+                    <span key={n} className={WAIT_LABELS.includes(n.toLowerCase()) ? 'tag-wait' : undefined}>
+                      #{n}{' '}
+                    </span>
+                  ))}
+                </small>
+              )}
             </span>
             <span onClick={smart ? undefined : (e) => cycleProgress(t, e)}>
               <ProgressBar value={t.progress} editable={!smart} title={smart ? '在详情中修改' : '点击切换进度'} />
@@ -174,8 +201,12 @@ export default function TaskList() {
             <span className={`tchip${t.start ? (dayKey(t.start) === today ? ' today' : '') : ' none'}${smart ? '' : ' edit'}`} onClick={(e) => openPicker(e, t, 'start')}>
               {t.start ? <><Icon name="calendar" />{fmtShort(t.start)}</> : '—'}
             </span>
-            <span className={`tchip${over ? ' over' : deadline ? (dayKey(deadline) === today ? ' today' : ' soon') : ' none'}${smart ? '' : ' edit'}`} onClick={(e) => openPicker(e, t, 'end')}>
-              {deadline ? <><Icon name="clock" />{fmtShort(deadline)}</> : '—'}
+            <span
+              className={`tchip${over ? ' over' : shown ? (dayKey(shown) === today ? ' today' : ' soon') : ' none'}${smart ? '' : ' edit'}`}
+              onClick={(e) => openPicker(e, t, field)}
+              title={shownTip ? `${shownTip}${smart ? '' : ' · 点击修改'}` : undefined}
+            >
+              {shown ? <><Icon name="clock" />{fmtShort(shown)}</> : '—'}
             </span>
             <span className="proj-cell">
               {smart && (() => {
@@ -187,18 +218,19 @@ export default function TaskList() {
           </div>
         )
       })}
-      {!list.length && <div className="note">没有符合条件的任务</div>}
 
-      <div className="pager">
-        <span>每页</span>
-        <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} title="每页显示条数">
-          {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n} 条</option>)}
-        </select>
-        <button disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>上一页</button>
-        <b>{currentPage} / {totalPages}</b>
-        <button disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)}>下一页</button>
-        <span className="pager-note">共 {list.length} 项</span>
-      </div>
+      {list.length > 0 && (
+        <div className="pager">
+          <span>每页</span>
+          <select value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))} title="每页显示条数">
+            {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n} 条</option>)}
+          </select>
+          <button disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>上一页</button>
+          <b>{currentPage} / {totalPages}</b>
+          <button disabled={currentPage >= totalPages} onClick={() => setPage(currentPage + 1)}>下一页</button>
+          <span className="pager-note">共 {list.length} 项</span>
+        </div>
+      )}
 
       {picker && (
         <DatePicker

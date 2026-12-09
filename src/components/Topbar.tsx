@@ -77,7 +77,6 @@ export default function Topbar() {
         ))}
       </div>
 
-      <button className="icon-btn" title="连接设置" onClick={openSettings}><Icon name="settings" /></button>
       <button
         className="icon-btn"
         title="展开或收起详情"
@@ -94,6 +93,7 @@ export default function Topbar() {
         <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
         <span>{theme === 'dark' ? '白天' : '黑夜'}</span>
       </button>
+      <button className="icon-btn" title="连接设置" onClick={openSettings}><Icon name="settings" /></button>
     </div>
   )
 }

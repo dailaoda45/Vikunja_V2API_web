@@ -3,7 +3,7 @@ import Icon from './Icon'
 import { useAppStore } from '../store/useAppStore'
 import type { TaskDraft } from '../types'
 import { fmtFull, fmtShort } from '../utils/date'
-import { toDraft } from '../utils/task'
+import { toDraft, hasWaitLabel } from '../utils/task'
 import DatePicker from './DatePicker'
 
 const PRIORITIES: { value: number | null; label: string }[] = [
@@ -31,6 +31,10 @@ export default function DetailPanel() {
   const deleteTask = useAppStore((s) => s.deleteTask)
   const toggleDone = useAppStore((s) => s.toggleDone)
   const toggleToday = useAppStore((s) => s.toggleToday)
+  const setStatus = useAppStore((s) => s.setStatus)
+  const applyWaitLabel = useAppStore((s) => s.applyWaitLabel)
+  const bucketOf = useAppStore((s) => s.bucketOf)
+  const bucketsByView = useAppStore((s) => s.bucketsByView)
 
   const [draft, setDraft] = useState<TaskDraft | null>(null)
   const [picker, setPicker] = useState<{ field: 'start' | 'end' | 'due'; anchor: DOMRect } | null>(null)
@@ -43,7 +47,22 @@ export default function DetailPanel() {
   if (!detailOpen || !task || !selectedId || !draft) return null
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(task))
+  // 等待态：标签优先；项目看板若已有 Waiting 列，仍走列同步，两者不打架。
+  const waiting = hasWaitLabel(task)
+  const waitColumn = (() => {
+    const info = bucketOf[task.id]
+    return info ? (bucketsByView[info.viewId] || []).find((c) => c.status === 2) : undefined
+  })()
+  const toggleWait = () => {
+    if (waiting) {
+      if (waitColumn) void setStatus(task.id, 1)
+      else void applyWaitLabel(task.id, false)
+    } else {
+      void setStatus(task.id, 2)
+    }
+  }
   const onToday = todayIds.includes(task.id)
+  const pct = draft.progress ?? 0
 
   function set<K extends keyof TaskDraft>(key: K, value: TaskDraft[K]) {
     setDraft((d) => (d ? { ...d, [key]: value } : d))
@@ -69,15 +88,20 @@ export default function DetailPanel() {
         <button className="del-btn" title="删除任务" onClick={() => void deleteTask(task.id)}><Icon name="trash" /> 删除</button>
       </div>
 
-      <button className={`done-btn${task.done ? ' on' : ''}`} onClick={() => void toggleDone(task.id)}>
-        <Icon name="check" />{task.done ? '已完成 · 点击恢复' : '标记完成'}
-      </button>
-      <button className={`done-btn today${onToday ? ' on' : ''}`} onClick={() => void toggleToday(task.id)}>
-        <Icon name="today" />{onToday ? '✓ 已添加到今日 · 点击移出' : '＋ 添加到今日'}
-      </button>
+      <div className="det-acts">
+        <button className={`done-btn${task.done ? ' on' : ''}`} onClick={() => void toggleDone(task.id)}>
+          <Icon name="check" />{task.done ? '恢复未完成' : '标记完成'}
+        </button>
+        <button className={`done-btn today${onToday ? ' on' : ''}`} onClick={() => void toggleToday(task.id)}>
+          <Icon name="today" />{onToday ? '移出今日' : '加入今日'}
+        </button>
+        <button className={`done-btn wait${waiting ? ' on' : ''}`} onClick={toggleWait} title="等待态用 #等待 标签表达，任何项目都能用">
+          <Icon name="waiting" />{waiting ? '取消等待' : '标记等待'}
+        </button>
+      </div>
 
       <div className="qbox">
-        <div className="qt"><Icon name="spark" />完整编辑 // 详情面板{dirty && <span className="dirty">● 未保存</span>}</div>
+        <div className="qt"><Icon name="spark" />任务详情{dirty && <span className="dirty">● 未保存</span>}</div>
 
         <div className="qr">
           <label>优先级</label>
@@ -101,6 +125,7 @@ export default function DetailPanel() {
               max={100}
               step={5}
               value={draft.progress ?? 0}
+              style={{ background: `linear-gradient(to right, var(--accent) ${pct}%, var(--track) ${pct}%)` }}
               onChange={(e) => set('progress', Number(e.target.value))}
             />
             <b className={draft.progress == null ? 'none' : ''}>{draft.progress == null ? '—' : `${draft.progress}%`}</b>
@@ -137,21 +162,19 @@ export default function DetailPanel() {
           </select>
         </div>
 
-        <h5>任务描述 · 可直接编辑</h5>
+        <h5>任务描述</h5>
         <textarea className="desc" value={draft.desc} onChange={(e) => set('desc', e.target.value)} placeholder="输入任务描述，支持多行文字…" />
-        <div className="desc-hint"><i />点下方「保存修改」后生效</div>
-
-        <div className="save-bar">
-          <button className="reset" disabled={!dirty} onClick={() => setDraft(toDraft(task))}>放弃修改</button>
-          <button className="save" disabled={!dirty} onClick={() => void saveDetail(task.id, draft)}>保存修改</button>
-        </div>
 
         <h5>关联信息</h5>
-        <p>详情字段改动先存草稿，点「保存修改」才同步列表、看板、日历与甘特。点开始或截止弹日历 + 时/分选择器，只改对应单个时间，可清除。</p>
+        <div className="info-row"><span>任务编号</span><b>#{task.id}</b></div>
+        <div className="info-row"><span>当前排期</span><b>{fmtShort(task.start)} → {fmtShort(task.end || task.due)}</b></div>
       </div>
 
-      <div className="info-row"><span>任务编号</span><b>#{task.id}</b></div>
-      <div className="info-row"><span>当前排期</span><b>{fmtShort(task.start)} → {fmtShort(task.end || task.due)}</b></div>
+      <div className="save-bar">
+        <span className="save-hint">{dirty ? '有未保存的改动' : '保存后同步四个视图'}</span>
+        <button className="reset" disabled={!dirty} onClick={() => setDraft(toDraft(task))}>放弃</button>
+        <button className="save" disabled={!dirty} onClick={() => void saveDetail(task.id, draft)}>保存修改</button>
+      </div>
 
       {picker && (
         <DatePicker

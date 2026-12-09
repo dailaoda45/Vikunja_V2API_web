@@ -1,12 +1,16 @@
-import type { RawTask, RawReminder, RepeatKey, Task, TaskDraft, TimeState } from '../types'
+import type { RawTask, RawReminder, RepeatKey, Task, TaskBucket, TaskDraft, TimeState } from '../types'
 import { apiDate, dayKey, fmtFull, todayKey } from './date'
 import type { ParsedQuick } from './quickAdd'
 
 export const STATUS_NAMES = ['待办', '进行中', '等待', '完成']
+/** 「等待」标签的规范名：前端拖拽到等待列、或用户手动加标签，都用这一个。 */
+export const WAIT_LABEL = '等待'
+/** 视为「等待」的标签名（小写比较），中文/英文/Vikunja 常见写法都收。 */
+export const WAIT_LABELS = [WAIT_LABEL, 'waiting', 'wait', 'hold', 'on hold', 'onhold', 'paused', 'blocked', 'pending', '暂停', '挂起', '阻塞', '搁置']
 export const PRIORITY_NAMES = ['未设置', '低', '中', '高']
-export const STATE_ORDER: TimeState[] = ['逾期', '今天', '未来', '无日期', '已完成']
+export const STATE_ORDER: TimeState[] = ['逾期', '持续', '今天', '未来', '无日期', '已完成']
 export const FILTER_LABELS: Record<string, string> = {
-  state: '状态',
+  state: '时间',
   prio: '优先级',
   progress: '进度',
   start: '开始',
@@ -124,18 +128,100 @@ export function createPayload(parsed: ParsedQuick, projectId: number): Record<st
   }
 }
 
+/**
+ * 看板列名 → 状态序号。Vikunja 默认三列是 To-Do / Doing / Done，
+ * 中文实例常见 待办 / 进行中 / 已完成，也有用 Backlog、Waiting。
+ * 认不出名字就按列顺序推断：第一列待办、第二列进行中、其余等待。
+ */
+export function bucketToStatus(title: string, index: number, isDoneBucket = false): number {
+  if (isDoneBucket) return 3
+  const t = (title || '').toLowerCase()
+  if (/done|complete|finish|完成|已结|结束/.test(t)) return 3
+  if (/wait|pending|await|block|hold|暂停|等待|阻塞|搁置|待定|待确认|待回复/.test(t)) return 2
+  if (/doing|progress|active|review|进行|正在|处理中|开发|排查|推进/.test(t)) return 1
+  if (/todo|to-do|backlog|open|inbox|new|待办|未开始|计划|需求/.test(t)) return 0
+  return index === 0 ? 0 : index === 1 ? 1 : 2
+}
+
+/** 任务是否带「等待」类标签（跨项目通用，不需要每个项目都建 Waiting 列）。 */
+export function hasWaitLabel(task: Task): boolean {
+  return task.labelNames.some((name) => WAIT_LABELS.includes(String(name).trim().toLowerCase()))
+}
+
+/**
+ * 状态序号：完成 → 等待标签 → 看板列 → 本地兜底。
+ * 「等待」优先用标签表达，看板列只是可选的另一条路。
+ */
+export function taskStatus(
+  task: Task,
+  statusMap: Record<string, number>,
+  bucketOf?: Record<number, TaskBucket>,
+): number {
+  if (task.done) return 3
+  if (hasWaitLabel(task)) return 2
+  // 项目的看板列是服务端真相，`statusMap` 只是没有看板视图时的本地兜底。
+  const bucket = bucketOf?.[task.id]
+  if (bucket) return bucket.status
+  return statusMap[task.id] ?? 0
+}
+
+/**
+ * 任务日期是否覆盖今天：
+ * - 同时有开始与结束（或截止）：开始 ≤ 今天 ≤ 结束；
+ * - 只有开始：开始日就是今天；
+ * - 只有结束 / 截止：截止日就是今天。
+ * 完全没有日期的任务返回 false，不参与「今天」。
+ */
+export function spansToday(task: Task): boolean {
+  const now = todayKey()
+  const start = task.start ? dayKey(task.start) : null
+  const end = task.end ? dayKey(task.end) : task.due ? dayKey(task.due) : null
+  if (!start && !end) return false
+  if (start && end) return start <= now && end >= now
+  if (start) return start === now
+  return end === now
+}
+
+/** 是否属于「今天」清单：日期覆盖今天，且状态为待办 / 进行中。 */
+export function isTodayTask(
+  task: Task,
+  statusMap: Record<string, number>,
+  todayIds: number[] = [],
+  bucketOf?: Record<number, TaskBucket>,
+): boolean {
+  if (!task.start && !task.end && !task.due) return false
+  const status = taskStatus(task, statusMap, bucketOf)
+  if (status !== 0 && status !== 1) return false
+  return spansToday(task) || todayIds.includes(task.id)
+}
+
+/**
+ * 是否逾期：优先看**截止时间**（`due`），没有截止才退回**结束时间**（`end`）。
+ * 精确到时刻判断，今天 18:00 截止的任务在 18:05 才算逾期。
+ */
+export function isOverdue(task: Task): boolean {
+  if (task.done) return false
+  const deadline = task.due || task.end
+  if (!deadline) return false
+  return new Date(deadline).getTime() < Date.now()
+}
+
 export function timeState(task: Task): TimeState {
   const now = todayKey()
   if (task.done) return '已完成'
-  const deadline = task.end || task.due
-  if (!deadline && !task.start) return '无日期'
-  if (deadline) {
-    const d = dayKey(deadline)
-    if (d < now) return '逾期'
-    if (d === now) return '今天'
-    return '未来'
-  }
-  if (task.start && dayKey(task.start) === now) return '今天'
+  if (isOverdue(task)) return '逾期'
+  const started = task.start ? dayKey(task.start) : null
+  const ended = task.end ? dayKey(task.end) : null
+  const due = task.due ? dayKey(task.due) : null
+  // 取结束与截止里更晚的一天作为「最后一个时间点」，避免结束早于截止时判断错位。
+  let last: string | null = null
+  for (const key of [ended, due]) if (key && (!last || key > last)) last = key
+  if (!last && !started) return '无日期'
+  if (last === now) return '今天'
+  if (last && last > now) return started && started < now ? '持续' : '未来'
+  if (last && last < now) return '持续'
+  if (started === now) return '今天'
+  if (started && started < now) return '持续'
   return '未来'
 }
 

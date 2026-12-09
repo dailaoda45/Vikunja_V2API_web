@@ -1,7 +1,7 @@
 import Icon from './Icon'
 import { useAppStore } from '../store/useAppStore'
 import { dayKey, shiftDay, todayKey } from '../utils/date'
-import { timeState } from '../utils/task'
+import { isTodayTask, STATUS_NAMES, taskStatus } from '../utils/task'
 import type { NavKey } from '../types'
 
 const SMART: { key: NavKey; icon: string }[] = [
@@ -12,11 +12,16 @@ const SMART: { key: NavKey; icon: string }[] = [
   { key: '已完成', icon: 'done' },
 ]
 
+const STATUS_ICONS = ['todo', 'doing', 'waiting']
+const STATUS_TONES = ['todo', 'doing', 'flag']
+
 export default function Sidebar() {
   const tasks = useAppStore((s) => s.tasks)
   const projects = useAppStore((s) => s.projects)
   const labels = useAppStore((s) => s.labels)
   const todayIds = useAppStore((s) => s.todayIds)
+  const statusMap = useAppStore((s) => s.statusMap)
+  const bucketOf = useAppStore((s) => s.bucketOf)
   const nav = useAppStore((s) => s.nav)
   const setNav = useAppStore((s) => s.setNav)
   const connected = useAppStore((s) => s.connected)
@@ -27,7 +32,7 @@ export default function Sidebar() {
   const tomorrow = shiftDay(now, 1)
   const weekEnd = shiftDay(now, 7)
   const counts: Record<string, number> = {
-    今天: tasks.filter((t) => todayIds.includes(t.id) || ['逾期', '今天', '无日期'].includes(timeState(t))).length,
+    今天: tasks.filter((t) => isTodayTask(t, statusMap, todayIds, bucketOf)).length,
     明天: tasks.filter((t) => [dayKey(t.start), dayKey(t.end), dayKey(t.due)].includes(tomorrow)).length,
     未来7天: tasks.filter((t) => {
       const d = dayKey(t.start) || dayKey(t.due) || dayKey(t.end)
@@ -37,10 +42,10 @@ export default function Sidebar() {
     已完成: tasks.filter((t) => t.done).length,
   }
 
-  const item = (key: string, label: string, icon?: React.ReactNode, count?: number, color?: string, depth = 0) => (
+  const item = (key: string, label: string, icon?: React.ReactNode, count?: number, color?: string, depth = 0, tone?: string) => (
     <div
       key={key}
-      className={`nav${nav === key ? ' on' : ''}${depth > 0 ? ' child' : ''}`}
+      className={`nav${nav === key ? ' on' : ''}${depth > 0 ? ' child' : ''}${tone ? ` tone-${tone}` : ''}`}
       style={depth > 0 ? { paddingLeft: 8 + depth * 13 } : undefined}
       onClick={() => setNav(key)}
     >
@@ -77,6 +82,13 @@ export default function Sidebar() {
           const countKey = key === '未来 7 天' ? '未来7天' : key
           return item(key, key, <Icon name={icon} />, counts[countKey])
         })}
+      </div>
+
+      <div>
+        <div className="nav-l">状态</div>
+        {STATUS_NAMES.slice(0, 3).map((name, i) =>
+          item(name, name, <Icon name={STATUS_ICONS[i]} />, tasks.filter((t) => taskStatus(t, statusMap, bucketOf) === i).length, undefined, 0, STATUS_TONES[i]),
+        )}
       </div>
 
       <div>

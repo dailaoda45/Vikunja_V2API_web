@@ -4,7 +4,7 @@ import { FILTER_LABELS, filterOptions } from '../utils/task'
 import FilterPop from './FilterPop'
 
 const GROUPS = [
-  { key: 'state', label: '状态' },
+  { key: 'state', label: '时间' },
   { key: 'prio', label: '优先级' },
   { key: 'progress', label: '进度' },
   { key: 'project', label: '项目' },
@@ -25,8 +25,10 @@ export default function FilterBar() {
 
   const [open, setOpen] = useState<{ key: string; anchor: DOMRect } | null>(null)
   const ignoreSmart = view === 'cal' || view === 'gantt'
-  const base = visibleTasks(ignoreSmart)
-  const result = filteredTasks(ignoreSmart)
+  // 看板带「完成」列，计数也要把已完成算进去，否则和列里的卡片对不上。
+  const keepDone = view === 'board'
+  const base = visibleTasks(ignoreSmart, keepDone)
+  const result = filteredTasks(ignoreSmart, keepDone)
   const labels: Record<string, string> = Object.fromEntries(projects.map((p) => [String(p.id), p.title]))
 
   const active = Object.entries(filters).filter(([, values]) => values.length)

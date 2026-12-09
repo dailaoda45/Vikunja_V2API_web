@@ -160,7 +160,7 @@ export default function GanttView() {
                     <div className="tl" style={{ left: (daysBetween(start, today) + 0.5) * dayW }} />
                   )}
                   {unscheduled ? (
-                    <div className="bar-u">未排期 · 在详情里设置开始 / 结束</div>
+                    <div className="bar-u">未排期</div>
                   ) : (
                     <div
                       className="bar"
@@ -173,8 +173,8 @@ export default function GanttView() {
                       title={`${t.title} · ${fmtShort(t.start)} → ${fmtShort(t.end || t.due)}`}
                     >
                       <i style={{ width: `${t.progress || 0}%` }} />
-                      {/* 月/年视图条形很窄，标题留在左侧任务列，避免挤成一团。 */}
-                      {(scale === 'day' || scale === 'week') && <span>{t.title}</span>}
+                      {/* 条形太窄时只留颜色，标题交给左侧任务列与悬浮提示，避免文字被裁成半个字。 */}
+                      {(scale === 'day' || scale === 'week') && width >= 76 && <span>{t.title}</span>}
                     </div>
                   )}
                 </div>
@@ -187,8 +187,8 @@ export default function GanttView() {
 
       <div className="g-foot">
         <span><b>点击</b> 条形打开详情</span>
-        <span><b>白色叠加</b> 表示进度</span>
-        <span><b>渐变色</b> 表示优先级</span>
+        <span><b>浅色叠加</b> 表示进度</span>
+        <span><b>条形颜色</b> 表示优先级</span>
         <span><b>日 / 周 / 月 / 年</b> 四档缩放</span>
         <span><b>自定义范围</b> 指定起止日期</span>
       </div>

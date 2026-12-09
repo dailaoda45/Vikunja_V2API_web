@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 import { api, ApiError, detectVersion, normalizeBase } from '../api/client'
-import type { Config, FilterState, NavKey, Project, RawLabel, RawTask, Task, TaskDraft, ViewKey } from '../types'
+import type { BucketColumn, Config, FilterState, NavKey, Project, RawLabel, RawTask, Task, TaskBucket, TaskDraft, ViewKey } from '../types'
 import { dayKey, isoAt, shiftDay, todayKey } from '../utils/date'
 import { parseQuickAdd } from '../utils/quickAdd'
-import { columnValue, createPayload, draftToPatch, fromRaw, parseTagNames, STATUS_NAMES, timeState } from '../utils/task'
+import { bucketToStatus, columnValue, createPayload, draftToPatch, fromRaw, hasWaitLabel, isTodayTask, parseTagNames, STATUS_NAMES, taskStatus, timeState, WAIT_LABEL, WAIT_LABELS } from '../utils/task'
 
 const KEY = 'vk-web:'
 
@@ -56,7 +56,7 @@ function demoData() {
   })
   const tasks: RawTask[] = [
     raw(1, '重构 API 客户端错误处理', { priority: 3, percent_done: 0.6, start_date: at(-2, 9), end_date: at(3, 18), project_id: 1, labels: [{ id: 1, title: '工作' }], description: '统一请求封装的错误类型与重试逻辑。' }),
-    raw(2, '回复客户报价邮件', { start_date: at(-1, 10), end_date: at(0, 12), project_id: 1, labels: [{ id: 2, title: '紧急' }] }),
+    raw(2, '回复客户报价邮件', { start_date: at(-1, 10), end_date: at(0, 12), project_id: 1, labels: [{ id: 2, title: '紧急' }, { id: 5, title: '等待' }] }),
     raw(3, '确认设计原型', { priority: 3, percent_done: 0.5, start_date: at(0, 9), end_date: at(0, 17), due_date: at(0, 18), project_id: 1, labels: [{ id: 1, title: '工作' }], description: '确认四视图的字段与交互密度，再进入开发。' }),
     raw(4, '晨间复盘', { priority: 1, percent_done: 1, done: true, start_date: at(0, 7, 30), end_date: at(0, 8), project_id: 2, repeat_after: 86400, repeat_mode: 0 }),
     raw(5, '15:00 周会准备材料', { priority: 2, percent_done: 0.2, start_date: at(0, 14), end_date: at(0, 15), project_id: 1, labels: [{ id: 1, title: '工作' }] }),
@@ -79,6 +79,7 @@ function demoData() {
       { id: 2, title: '紧急' },
       { id: 3, title: '个人' },
       { id: 4, title: '学习' },
+      { id: 5, title: '等待' },
     ] as RawLabel[],
   }
 }
@@ -109,6 +110,13 @@ interface AppStore {
   showDone: boolean
   todayIds: number[]
   statusMap: Record<string, number>
+  /** taskId → 它在 Vikunja 看板里所在的列，用来把状态对回服务端。 */
+  bucketOf: Record<number, TaskBucket>
+  /** viewId → 该看板视图的列（含映射后的状态与列序）。 */
+  bucketsByView: Record<number, BucketColumn[]>
+  /** projectId → 该项目的看板视图（Vikunja 0.24+ 看板列挂在视图上）。 */
+  kanbanViews: Record<number, { viewId: number; doneBucketId: number | null }>
+  bucketSync: 'idle' | 'loading' | 'done'
   settingsOpen: boolean
   toast: ToastItem | null
 
@@ -137,6 +145,8 @@ interface AppStore {
   toggleDone: (id: number) => Promise<void>
   toggleToday: (id: number) => Promise<void>
   setStatus: (id: number, status: number) => Promise<void>
+  applyWaitLabel: (id: number, want: boolean) => Promise<void>
+  syncBuckets: () => Promise<void>
   moveDates: (id: number, days: number) => Promise<void>
 }
 
@@ -149,8 +159,17 @@ export const useAppStore = create<AppStore>((set, get) => ({
   tasks: [],
   projects: [],
   labels: [],
-  nav: '今天',
-  view: read<ViewKey>('view', 'list'),
+  nav: (() => {
+    // ?nav= 深链：可直接打开「今天 / 待办 / 进行中」等清单。
+    const param = new URLSearchParams(window.location.search).get('nav')
+    return (param || '今天') as NavKey
+  })(),
+  view: (() => {
+    // 支持 ?view= 深链，首屏就渲染正确的视图，避免切换时闪一下列表。
+    const param = new URLSearchParams(window.location.search).get('view')
+    const views: ViewKey[] = ['list', 'board', 'cal', 'gantt']
+    return views.includes(param as ViewKey) ? (param as ViewKey) : read<ViewKey>('view', 'list')
+  })(),
   search: '',
   selectedId: null,
   detailOpen: false,
@@ -160,6 +179,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   showDone: read<boolean>('showDone', false),
   todayIds: read<number[]>('today', []),
   statusMap: read<Record<string, number>>('status', {}),
+  bucketOf: {},
+  bucketsByView: {},
+  kanbanViews: {},
+  bucketSync: 'idle',
   settingsOpen: false,
   toast: null,
 
@@ -178,6 +201,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
         settingsOpen: false,
         todayIds: [3, 5],
         statusMap: { 3: 1, 5: 1, 2: 2, 4: 3 },
+        bucketOf: {},
+        bucketsByView: {},
+        kanbanViews: {},
+        bucketSync: 'done',
         loading: false,
         ...(views.includes(viewParam || '') ? { view: viewParam as ViewKey } : {}),
         ...(data.tasks.some((t) => t.id === detailId) ? { selectedId: detailId, detailOpen: true } : {}),
@@ -215,6 +242,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         labels: data.labels,
         settingsOpen: false,
       })
+      void get().syncBuckets()
       get().showToast(`已连接 ${cleaned.baseUrl}（${version.toUpperCase()}）`)
     } catch (error) {
       set({ error: messageOf(error), connected: false, settingsOpen: true })
@@ -229,6 +257,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     try {
       const data = await api.load(config, version)
       set({ tasks: data.tasks, projects: data.projects, labels: data.labels })
+      void get().syncBuckets()
     } catch (error) {
       get().showToast(`刷新失败：${messageOf(error)}`)
     }
@@ -243,6 +272,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setView(view) {
     write('view', view)
     set({ view })
+    // 切到看板时重读一次看板列：在 Vikunja 里新建 / 改名列之后，不用整页刷新也能生效。
+    if (view === 'board' && get().config && get().bucketSync !== 'loading') void get().syncBuckets()
   },
   setSearch: (search) => set({ search }),
   selectTask: (id) => set({ selectedId: id, detailOpen: true }),
@@ -450,6 +481,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const now = todayKey()
     if (!was) {
       todayIds.add(id)
+      // 「今天」只收待办 / 进行中，等待中的任务加入时顺带拉回待办，避免点了却看不见。
+      if ((get().statusMap[id] ?? 0) >= 2 || (get().bucketOf[id]?.status ?? 0) >= 2) void get().setStatus(id, 0)
       const deadline = task.end || task.due
       if (!deadline || dayKey(deadline) > now) {
         patch.end_date = isoAt(now, 18, 0)
@@ -469,9 +502,36 @@ export const useAppStore = create<AppStore>((set, get) => ({
   async setStatus(id, status) {
     const task = get().tasks.find((t) => t.id === id)
     if (!task) return
+    // 本地先写，界面立即响应；随后再写服务端看板列。
     const statusMap = { ...get().statusMap, [id]: status }
     write('status', statusMap)
     set({ statusMap })
+
+    const { config, version, bucketOf, bucketsByView } = get()
+    const info = bucketOf[id]
+    // 「等待」优先用标签表达：项目看板没建 Waiting 列时不再要求补列，打标签即可。
+    const useLabel = status === 2 && !(info && (bucketsByView[info.viewId] || []).some((c) => c.status === 2))
+    if (useLabel) {
+      await get().applyWaitLabel(id, true)
+    } else if (status !== 2 && hasWaitLabel(task)) {
+      await get().applyWaitLabel(id, false)
+    }
+
+    if (info && config && version && !useLabel) {
+      const columns = bucketsByView[info.viewId] || []
+      const target = columns.find((c) => c.status === status)
+      if (!target) {
+        get().showToast(`该项目的看板没有「${STATUS_NAMES[status]}」列，已只在本地区分`)
+      } else if (target.id !== info.bucketId) {
+        try {
+          await api.moveToBucket(config, version, info.projectId, info.viewId, target.id, id)
+          set({ bucketOf: { ...get().bucketOf, [id]: { ...info, bucketId: target.id, status } } })
+        } catch (error) {
+          get().showToast(`看板列同步失败：${messageOf(error)}`)
+        }
+      }
+    }
+
     const patch: Record<string, unknown> = {}
     if (status === 3 && !task.done) {
       patch.done = true
@@ -482,6 +542,127 @@ export const useAppStore = create<AppStore>((set, get) => ({
       patch.percent_done = 0
     }
     if (Object.keys(patch).length) await get().patchTask(id, patch)
+  },
+
+  /**
+   * 用「等待」标签表达等待状态。标签是任务级、跨项目通用的，
+   * 所以不必给每个项目的看板都新建一根 Waiting 列。
+   */
+  async applyWaitLabel(id, want) {
+    const task = get().tasks.find((t) => t.id === id)
+    if (!task) return
+    if (hasWaitLabel(task) === want) return
+    const names = want
+      ? [...task.labelNames.filter((n) => !WAIT_LABELS.includes(String(n).trim().toLowerCase())), WAIT_LABEL]
+      : task.labelNames.filter((n) => !WAIT_LABELS.includes(String(n).trim().toLowerCase()))
+    // 本地先改，卡片立刻落到「等待」列。
+    set({ tasks: get().tasks.map((t) => (t.id === id ? { ...t, labelNames: names } : t)) })
+
+    const { config, version } = get()
+    if (!config || !version) return
+    try {
+      const labels = [...get().labels]
+      const ids: number[] = []
+      for (const name of names) {
+        const key = name.toLowerCase()
+        let found = labels.find((l) => l.title.toLowerCase() === key)
+        if (!found) {
+          found = await api.createLabel(config, version, name)
+          labels.push(found)
+        }
+        ids.push(found.id)
+      }
+      await api.setLabels(config, version, id, ids)
+      set({ labels })
+    } catch (error) {
+      get().showToast(`等待标签同步失败：${messageOf(error)}`)
+      await get().refresh()
+    }
+  },
+
+  /**
+   * 拉取每个项目的看板视图与列内任务，建立 taskId → 列的映射。
+   * 一个项目最多算一次视图请求 + 一次看板请求；项目很多时按批并发，避免打爆实例。
+   */
+  async syncBuckets() {
+    const { config, version, projects } = get()
+    if (!config || !version || !projects.length) {
+      set({ bucketSync: 'done' })
+      return
+    }
+    set({ bucketSync: 'loading' })
+
+    const kanbanViews: Record<number, { viewId: number; doneBucketId: number | null }> = {}
+    const chunk = 4
+    for (let i = 0; i < projects.length; i += chunk) {
+      const slice = projects.slice(i, i + chunk)
+      const found = await Promise.all(
+        slice.map(async (p) => {
+          try {
+            const views = await api.listViews(config, version, p.id)
+            const kanban = views.find((v) => String(v.view_kind || '').toLowerCase() === 'kanban')
+            return kanban ? { projectId: p.id, view: kanban } : null
+          } catch {
+            return null
+          }
+        }),
+      )
+      found.forEach((item) => {
+        if (item) {
+          kanbanViews[item.projectId] = {
+            viewId: Number(item.view.id),
+            doneBucketId: item.view.done_bucket_id != null ? Number(item.view.done_bucket_id) : null,
+          }
+        }
+      })
+    }
+
+    const entries = Object.entries(kanbanViews)
+    if (!entries.length) {
+      set({ bucketOf: {}, bucketsByView: {}, kanbanViews, bucketSync: 'done' })
+      return
+    }
+
+    const bucketOf: Record<number, TaskBucket> = {}
+    const bucketsByView: Record<number, BucketColumn[]> = {}
+    for (let i = 0; i < entries.length; i += chunk) {
+      const slice = entries.slice(i, i + chunk)
+      const boards = await Promise.all(
+        slice.map(async ([projectId, meta]) => {
+          try {
+            const buckets = await api.listViewBuckets(config, version, Number(projectId), meta.viewId)
+            return { projectId: Number(projectId), meta, buckets }
+          } catch {
+            return null
+          }
+        }),
+      )
+      boards.forEach((board) => {
+        if (!board) return
+        const ordered = [...board.buckets].sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
+        const columns: BucketColumn[] = ordered.map((b, index) => ({
+          id: Number(b.id),
+          title: b.title,
+          status: bucketToStatus(b.title, index, board.meta.doneBucketId != null && Number(b.id) === board.meta.doneBucketId),
+          position: Number(b.position ?? index),
+        }))
+        bucketsByView[board.meta.viewId] = columns
+        ordered.forEach((b) => {
+          const column = columns.find((c) => c.id === Number(b.id))
+          if (!column) return
+          ;(b.tasks || []).forEach((t) => {
+            bucketOf[Number(t.id)] = {
+              bucketId: column.id,
+              viewId: board.meta.viewId,
+              projectId: board.projectId,
+              status: column.status,
+            }
+          })
+        })
+      })
+    }
+
+    set({ bucketOf, bucketsByView, kanbanViews, bucketSync: 'done' })
   },
 
   async moveDates(id, days) {
@@ -497,23 +678,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
 }))
 
 /** 左侧导航 + 搜索框共同决定的任务集合。ignoreSmart 用于日历等时间视图：不受「今天/明天」等智能列表截断，但保留项目/标签与搜索筛选。 */
-export function visibleTasks(ignoreSmart = false): Task[] {
+export function visibleTasks(ignoreSmart = false, keepDone = false): Task[] {
   const state = useAppStore.getState()
-  const nav = ignoreSmart && ['今天', '明天', '未来 7 天', '已完成'].includes(state.nav as string)
+  const nav = ignoreSmart && ['今天', '明天', '未来 7 天', '已完成', '待办', '进行中', '等待'].includes(state.nav as string)
     ? '全部任务'
     : state.nav
-  const { tasks, search, todayIds } = state
+  const { tasks, search, todayIds, statusMap, bucketOf } = state
   const now = todayKey()
   let list = tasks
   if (nav === '全部任务') list = tasks
   else if (nav === '已完成') list = tasks.filter((t) => t.done)
   else if (nav === '今天') {
-    list = tasks.filter(
-      (t) =>
-        todayIds.includes(t.id) ||
-        ['逾期', '今天', '无日期'].includes(timeState(t)) ||
-        (t.start && dayKey(t.start) === now),
-    )
+    // 只收「日期覆盖今天 + 待办/进行中」，无日期和已逾期的任务不再混进来。
+    list = tasks.filter((t) => isTodayTask(t, statusMap, todayIds, bucketOf))
+  } else if (nav === '待办' || nav === '进行中' || nav === '等待') {
+    const index = STATUS_NAMES.indexOf(nav)
+    list = tasks.filter((t) => taskStatus(t, statusMap, bucketOf) === index)
   } else if (nav === '明天') {
     const tomorrow = shiftDay(now, 1)
     list = tasks.filter((t) => dayKey(t.start) === tomorrow || dayKey(t.end) === tomorrow || dayKey(t.due) === tomorrow)
@@ -553,15 +733,15 @@ export function visibleTasks(ignoreSmart = false): Task[] {
       [t.title, t.desc, ...t.labelNames].some((value) => value.toLowerCase().includes(q)),
     )
   }
-  // 默认隐藏已完成任务；「已完成」导航和显式开启后例外。
-  if (!state.showDone && nav !== '已完成') list = list.filter((t) => !t.done)
+  // 默认隐藏已完成任务；「已完成」导航和显式开启后例外。看板要保留已完成，否则「完成」列永远为空。
+  if (!state.showDone && nav !== '已完成' && !keepDone) list = list.filter((t) => !t.done)
   return list
 }
 
 /** 四个视图共用的筛选：在导航与搜索基础上，再按全局筛选栏的多选条件过滤。 */
-export function filteredTasks(ignoreSmart = false): Task[] {
+export function filteredTasks(ignoreSmart = false, keepDone = false): Task[] {
   const { filters } = useAppStore.getState()
-  return visibleTasks(ignoreSmart).filter((t) =>
+  return visibleTasks(ignoreSmart, keepDone).filter((t) =>
     Object.entries(filters).every(([column, values]) => {
       if (!values.length) return true
       const v = columnValue(t, column)
@@ -570,9 +750,4 @@ export function filteredTasks(ignoreSmart = false): Task[] {
   )
 }
 
-export function taskStatus(task: Task, statusMap: Record<string, number>): number {
-  if (task.done) return 3
-  return statusMap[task.id] ?? 0
-}
-
-export { STATUS_NAMES }
+export { STATUS_NAMES, taskStatus }

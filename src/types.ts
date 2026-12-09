@@ -83,7 +83,41 @@ export interface TaskDraft {
 
 export type NavKey = '今天' | '明天' | '未来 7 天' | '全部任务' | '已完成' | string
 export type ViewKey = 'list' | 'board' | 'cal' | 'gantt'
-export type TimeState = '逾期' | '今天' | '未来' | '无日期' | '已完成'
+export type TimeState = '逾期' | '持续' | '今天' | '未来' | '无日期' | '已完成'
+
+// Vikunja 0.24 起看板列（bucket）挂在项目视图上，不在项目上。
+export interface ProjectView {
+  id: number
+  title: string
+  view_kind?: string
+  default_bucket_id?: number | null
+  done_bucket_id?: number | null
+  bucket_configuration_mode?: string
+}
+
+export interface RawBucket {
+  id: number
+  title: string
+  position?: number
+  count?: number
+  tasks?: { id: number }[]
+}
+
+/** 一个看板列在前端对应的状态序号，以及它在视图里的顺序。 */
+export interface BucketColumn {
+  id: number
+  title: string
+  status: number
+  position: number
+}
+
+/** 任务当前落在哪个看板列，用于反向推导状态。 */
+export interface TaskBucket {
+  bucketId: number
+  viewId: number
+  projectId: number
+  status: number
+}
 
 export interface FilterState {
   [column: string]: string[]

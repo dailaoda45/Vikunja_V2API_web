@@ -73,10 +73,12 @@ export default function CalendarView() {
             const e = dayKey(t.end || t.due)
             return s === cell.key || e === cell.key
           })
+          const wd = weekday(cell.key)
           return (
-            <div key={cell.key} className={`cell${cell.out ? ' out' : ''}${cell.key === today ? ' today' : ''}`}>
+            <div key={cell.key} className={`cell${cell.out ? ' out' : ''}${cell.key === today ? ' today' : ''}${wd === 0 || wd === 6 ? ' we' : ''}`}>
               <div className="cn">
-                <span>{cell.key === today ? `${pad(cell.day)} · 今天` : pad(cell.day)}</span>
+                <span>{pad(cell.day)}</span>
+                {cell.key === today && <em className="cn-now">今天</em>}
               </div>
               {events.slice(0, 4).map((t) => {
                 const end = t.end || t.due
@@ -90,7 +92,8 @@ export default function CalendarView() {
                     onClick={() => selectTask(t.id)}
                     title={`${t.title} · ${fmtFull(t.start) || '未设开始'} → ${fmtFull(end) || '未设结束'}`}
                   >
-                    {clock ? `${clock} ` : ''}{t.title}
+                    {clock && <span className="ev-t">{clock}</span>}
+                    <span className="ev-x">{t.title}</span>
                   </div>
                 )
               })}
@@ -101,8 +104,8 @@ export default function CalendarView() {
       </div>
 
       <div className="cfoot">
-        <span><b>左侧色条</b> 表示优先级</span>
-        <span><b>今日</b> 渐变高亮</span>
+        <span><b>圆点颜色</b> 表示优先级</span>
+        <span><b>今日</b> 高亮显示</span>
         <span><b>完成</b> 半透明删除线</span>
         <span><b>跨天</b> 只在开始日与结束日显示</span>
         <span><b>点任务</b> 打开详情</span>
